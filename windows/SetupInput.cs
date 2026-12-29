@@ -9,7 +9,7 @@ internal static class SetupInput
     internal static string? PasswordError(string value)
     {
         if (value.Length == 0) return null;
-        if (value.Length is < 8 or > 128) return "连接密码需要 8–128 个字符。";
+        if (value.Length is < 4 or > 128) return "连接密码需要 4–128 个字符。";
         if (value.Any(char.IsControl) || value.Trim().Length != value.Length)
             return "密码请勿使用控制字符或首尾空格。";
         return null;

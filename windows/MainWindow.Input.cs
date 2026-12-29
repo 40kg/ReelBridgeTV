@@ -50,8 +50,8 @@ public partial class MainWindow
         Reveal.IsEnabled = !empty;
         var error = SetupInput.PasswordError(Password);
         PasswordHint.Text = error ?? (HasShare
-            ? "8–128 个字符。修改后在电视上输入新密码。"
-            : "8–128 个字符，区分大小写。留空将自动生成。");
+            ? "4–128 个字符。修改后在电视上输入新密码。"
+            : "4–128 个字符，区分大小写。留空将自动生成。");
         PasswordHint.Foreground = new SolidColorBrush(error == null
             ? Color.FromRgb(206,220,237) : Color.FromRgb(255,194,127));
         PasswordState.Text = HasShare && NewPassword != null ? "新密码尚未应用到共享。" :

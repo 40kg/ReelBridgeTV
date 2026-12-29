@@ -61,9 +61,9 @@ function Read-Password($state) {
 function Check-Password([string]$value) {
     # Empty means generate on first save/reset, keep on subsequent saves.
     if (!$value.Length) { return }
-    if ($value.Length -lt 8 -or $value.Length -gt 128 -or $value -match '\p{Cc}' -or
+    if ($value.Length -lt 4 -or $value.Length -gt 128 -or $value -match '\p{Cc}' -or
         [char]::IsWhiteSpace($value[0]) -or [char]::IsWhiteSpace($value[$value.Length-1])) {
-        Reject '专用密码请使用 8 至 128 个字符，首尾不能有空格，不能包含换行或其他控制字符。'
+        Reject '专用密码请使用 4 至 128 个字符，首尾不能有空格，不能包含换行或其他控制字符。'
     }
 }
 function Check-LocalPath([string]$path) {

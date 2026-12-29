@@ -176,7 +176,7 @@
                                     </Grid>
                                 </DockPanel>
                             </Border>
-                            <TextBlock Name="PasswordHint" Text="8–128 个字符，区分大小写。留空将自动生成。" Style="{StaticResource Small}" Foreground="#CEDCED"/>
+                            <TextBlock Name="PasswordHint" Text="4–128 个字符，区分大小写。留空将自动生成。" Style="{StaticResource Small}" Foreground="#CEDCED"/>
                             <TextBlock Name="PasswordState" Margin="0,6,0,0" Style="{StaticResource Small}" Foreground="#81ECD4"
                                        Text="无需开启电视，电脑可独立完成设置。"/>
                             <Separator Margin="0,16,0,12" Background="#5F7C9C"/>

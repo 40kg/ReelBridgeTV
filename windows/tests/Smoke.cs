@@ -36,9 +36,9 @@ internal static class Smoke
                   "Network preview failed");
             Console.WriteLine("OK: unprivileged network check and privileged data separation");
         }
-        foreach (var invalid in new[] { "short", " leading", "trailing ", "line\nbreak", new string('x',129) })
+        foreach (var invalid in new[] { "1", "12", "123", " leading", "trailing ", "line\nbreak", new string('x',129) })
             Check(SetupInput.PasswordError(invalid) != null, "Invalid password accepted");
-        foreach (var valid in new[] { "", "12345678", "My Tv #电视", new string('x',128) })
+        foreach (var valid in new[] { "", "0123", "short", "12345678", "My Tv #电视", new string('x',128) })
             Check(SetupInput.PasswordError(valid) == null, "Valid password blocked");
 
         var root = Directory.CreateTempSubdirectory("ReelBridgeTV-Ui-");
@@ -61,7 +61,7 @@ internal static class Smoke
             first.PresentNetwork(new Reply { Ok=true, Network="public" });
             first.Secret.Password = "123";
             Check(!first.SaveDraft() && !store.Exists, "Short password saved");
-            const string sample = "Tv8!密码$ 123";
+            const string sample = "0123";
             first.Secret.Password = sample;
             Click(first.SaveLocal);
             Check(store.Load() is { Paths.Length: 0, Password: sample }, "Offline password-only draft");

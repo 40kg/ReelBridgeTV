@@ -23,7 +23,7 @@ for ($i=0; $i -lt 25; $i++) {
 Assert-Rejected { Check-LocalPath '\\host\share' } 'reject UNC'
 Assert-Rejected { Check-LocalPath 'C:\' } 'reject root'
 Assert-Rejected { Check-LocalPath 'C:\media\..\user' } 'reject relative segment'
-foreach ($invalid in @('1234567', ('x' * 129), ' 12345678', '12345678 ', "abc`ndefgh", "abc`0defgh")) {
+foreach ($invalid in @('123', ('x' * 129), ' 12345678', '12345678 ', "abc`ndefgh", "abc`0defgh")) {
     Assert-Rejected { Check-Password $invalid } 'reject invalid custom password'
 }
 Check-Password ('x' * 128)
@@ -302,7 +302,7 @@ Assert-True (!$FakeUser -and !$Shares.Count -and !$Rules.Count -and !$Acls.Count
 
 # The user can choose a password without a TV, or keep the current secret on a later save.
 $first = '测试 ' + (New-Password) + '!$"'
-$second = New-Password
+$second = '0123'
 $RejectPassword=$true
 Assert-Rejected { Save-Config $null @('D:\A') $first } 'password policy on first save'
 Assert-True (!$FakeUser -and !$Shares.Count -and !$Rules.Count -and !$Acls.Count) 'clean failed first save'
@@ -342,7 +342,15 @@ $ServiceReady=$false
 Reset-Secret $changed $first
 Assert-True ($FakePassword -ceq $first -and (Read-Password (Read-State $Settings)) -ceq $first) 'offline password-only update'
 Assert-True ($Acls.ContainsKey('D:\B') -and $Shares.Count -eq 2) 'offline password-only update preserves shares'
+Reset-Secret $changed $second
+Assert-True ($FakePassword -ceq '0123' -and (Read-Password (Read-State $Settings)) -ceq '0123') 'four-digit password update preserves leading zero'
 Clear-Config $changed $null
+[IO.File]::Delete($Settings)
+$NetworkMode='Private'
+$ServiceReady=$true
+$pinState = Save-Config $null @('D:\A') '0123'
+Assert-True ($FakePassword -ceq '0123' -and (Read-Password (Read-State $Settings)) -ceq '0123') 'four-digit password on first setup'
+Clear-Config $pinState $null
 [IO.File]::Delete($Settings)
 [IO.Directory]::Delete($Catalog,$false)
 [IO.Directory]::Delete($Root,$false)
