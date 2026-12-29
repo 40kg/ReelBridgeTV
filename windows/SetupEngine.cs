@@ -28,29 +28,29 @@ internal static class SetupEngine
         return new WindowsPrincipal(user).IsInRole(WindowsBuiltInRole.Administrator);
     }
 
-    // Elevation only restores a draft. The admin must review the full list in the elevated window.
-    internal static void OpenAsAdmin(string[] paths)
+    // Elevation may restore a draft and run read-only diagnostics. Changes require confirmation.
+    internal static void OpenAsAdmin(string[] paths, bool diagnose)
     {
         var request = Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(paths));
         if (request.Length > 30000) throw new InvalidOperationException();
         using var child = Process.Start(new ProcessStartInfo(Environment.ProcessPath!)
         {
-            UseShellExecute = true, Verb = "runas", Arguments = "--review " + request,
+            UseShellExecute = true, Verb = "runas", Arguments = (diagnose ? "--check " : "--review ") + request,
             WorkingDirectory = Environment.SystemDirectory
         }) ?? throw new InvalidOperationException();
     }
 
-    internal static string[] ReadDraft()
+    internal static (bool Diagnose, string[] Paths) ReadLaunch(string[] args)
     {
-        string[] args = Environment.GetCommandLineArgs();
-        if (args is not [_, "--review", _]) return [];
+        if (args is not [_, "--review" or "--check", _]) return (false, []);
         try
         {
-            return (JsonSerializer.Deserialize<string[]>(Convert.FromBase64String(args[2])) ?? [])
+            var paths = (JsonSerializer.Deserialize<string[]>(Convert.FromBase64String(args[2])) ?? [])
                 .Where(p => !string.IsNullOrWhiteSpace(p) && Path.IsPathFullyQualified(p)
                     && !p.StartsWith('\\') && !p.Any(char.IsControl)).ToArray();
+            return (args[1] == "--check", paths);
         }
-        catch (Exception e) when (e is FormatException or JsonException) { return []; }
+        catch (Exception e) when (e is FormatException or JsonException) { return (false, []); }
     }
 
     // No external .ps1 file, untrusted path interpolation, command-line password or profile.

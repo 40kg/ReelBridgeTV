@@ -168,9 +168,13 @@ object Remote {
         causes.filterIsInstance<RemoteProblem>().firstOrNull()?.let { return it.message ?: IO_FAILURE }
         val status = causes.filterIsInstance<SMBApiException>().firstOrNull()?.statusCode
         return when (status) {
-            0xC000006DL, 0xC0000064L, 0xC000006AL, 0xC000006EL, 0xC0000071L,
-            0xC0000072L, 0xC0000193L, 0xC0000224L, 0xC0000234L -> CREDENTIALS
-            0xC0000022L, 0xC0000061L, 0xC000015BL -> "没有读取权限。请在电脑端检查专用账号的共享和文件夹读取权限。"
+            0xC000006DL, 0xC0000064L, 0xC000006AL -> CREDENTIALS
+            0xC0000234L -> "专用账号已锁定。请停止重试，等待电脑解除锁定或联系管理员，再核对专用密码。"
+            0xC0000071L, 0xC0000224L -> "专用密码已过期或必须更改。请在电脑端点「重置密码」，再输入新密码。"
+            0xC000006EL, 0xC0000072L, 0xC0000193L, 0xC000015BL ->
+                "Windows 限制了专用账号登录。请在电脑端运行「连接自检」，检查账号状态与网络登录权限。"
+            0xC0000022L, 0xC0000061L ->
+                "没有读取权限。请在电脑端运行「连接自检」，检查共享权限及该文件夹的读取权限和继承设置。"
             0xC00000CCL, 0xC00000BEL -> MISSING_SHARE
             0xC000000FL, 0xC0000034L, 0xC000003AL, 0xC0000123L, 0xC0000225L ->
                 "文件或目录找不到。请确认磁盘在线、文件未移动，再返回上级刷新。"
@@ -178,10 +182,13 @@ object Remote {
             0xC000A000L -> "共享签名校验失败。请核对电脑 IP 和 Windows 文件共享设置。"
             0xC00000B5L, 0xC00000C9L, 0xC0000203L, 0xC000020CL, 0xC000035CL -> OFFLINE
             else -> when {
-                causes.any { it is TimeoutException || it is SocketTimeoutException ||
-                    it is ConnectException || it is UnknownHostException || it is NoRouteToHostException ||
-                    it is SocketException || it is TransportException } -> OFFLINE
                 causes.any { it is SecurityException } -> "网络访问受限。请在电视设置中允许此应用访问局域网。"
+                causes.any { it is NoRouteToHostException } ->
+                    "无法到达电脑。请确认电视已联网、IP 正确，且两端在同一家庭网络，未开启访客隔离。"
+                causes.any { it is ConnectException } ->
+                    "未能连接文件共享。请确认电脑 IP 正确，在电脑端点「连接自检」，检查共享服务和 TCP 445。"
+                causes.any { it is TimeoutException || it is SocketTimeoutException ||
+                    it is UnknownHostException || it is SocketException || it is TransportException } -> OFFLINE
                 else -> IO_FAILURE
             }
         }
@@ -191,7 +198,7 @@ object Remote {
     private const val NOT_CONNECTED = "尚未连接电脑，请返回设置重新连接。"
     private const val BAD_INDEX = "目录清单无效或版本不支持，请用配套的电脑设置工具重新保存目录。"
     private const val IO_FAILURE = "读取失败。请检查电脑磁盘和网络，返回目录刷新后重试。"
-    private const val OFFLINE = "连接超时或电脑离线。请确认电脑已唤醒、IP 正确、同一局域网可互访，防火墙允许专用网络的 TCP 445。"
+    private const val OFFLINE = "连接超时或已断开。请确认电脑已唤醒、IP 正确、两端在同一局域网，再用电脑端「连接自检」检查防火墙和 TCP 445。"
     internal const val CREDENTIALS = "登录失败。请核对电脑工具生成的专用密码，必要时重新设置密码。"
     internal const val MISSING_SHARE = "找不到共享目录，请在电脑端重新保存目录，再回到电视刷新。"
     internal const val BAD_PATH = "此路径不在可访问的目录内，请返回上级刷新。"

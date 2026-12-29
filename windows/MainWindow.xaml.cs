@@ -42,7 +42,10 @@ public partial class MainWindow : Window
             return;
         }
         await Run("load");
-        if (_loaded) AddDraft(SetupEngine.ReadDraft());
+        if (!_loaded) return;
+        var launch = SetupEngine.ReadLaunch(Environment.GetCommandLineArgs());
+        AddDraft(launch.Paths);
+        if (launch.Diagnose) await Run("check");
     }
 
     private void Message(string title, string detail, bool warning = false)
@@ -169,11 +172,11 @@ public partial class MainWindow : Window
         UpdateUi();
     }
 
-    private void Elevate()
+    private void Elevate(bool diagnose = false)
     {
         try
         {
-            SetupEngine.OpenAsAdmin(_folders.Select(f => f.Path).ToArray());
+            SetupEngine.OpenAsAdmin(_folders.Select(f => f.Path).ToArray(), diagnose);
             _dirty = false;
             Close();
         }
@@ -198,7 +201,7 @@ public partial class MainWindow : Window
     }
     private async void Check_Click(object sender, RoutedEventArgs e)
     {
-        if (!_admin) { Elevate(); return; }
+        if (!_admin) { Elevate(diagnose: true); return; }
         await Run("check");
     }
     private async void Revoke_Click(object sender, RoutedEventArgs e)
