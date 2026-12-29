@@ -87,6 +87,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             background = box(0xff163637.toInt(),7)
         },frame(39,26,x+217,y+10))
+        view.addView(label("v${BuildConfig.VERSION_NAME}",18,mutedText),frame(160,46,x+269,y+1))
     }
 
     override fun onCreate(state: Bundle?) {
@@ -99,6 +100,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (thumbnails.resume()) (grid?.adapter as? LibraryAdapter)?.notifyDataSetChanged()
         apkInstaller.resume()
     }
 
@@ -342,6 +344,7 @@ class MainActivity : Activity() {
                     item.isApk -> apkInstaller.open(item)
                     item.isMedia -> {
                         val playlist=files.filter { it.isMedia }
+                        thumbnails.pause()
                         PlayerActivity.launch(this@MainActivity,playlist,playlist.indexOf(item))
                     }
                     item.isSubtitle -> message("字幕文件","播放视频时，按上下键打开菜单，选择加载外置字幕。")

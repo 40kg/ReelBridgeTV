@@ -29,6 +29,7 @@ public partial class MainWindow : Window
         _admin = admin;
         _store = store;
         InitializeComponent();
+        VersionLabel.Text = "v" + typeof(MainWindow).Assembly.GetName().Version!.ToString(3);
         Folders.ItemsSource = _folders;
         MaxHeight = SystemParameters.WorkArea.Height;
         MaxWidth = SystemParameters.WorkArea.Width;

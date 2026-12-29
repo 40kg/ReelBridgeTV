@@ -171,6 +171,12 @@ internal static class Smoke
         root.UpdateLayout();
         Check(window.Apply.ActualWidth >= 100 && window.Addresses.ActualWidth >= 200 &&
               window.Secret.ActualWidth >= 125, "WPF layout failed");
+        var version = window.VersionLabel;
+        var assembly = typeof(MainWindow).Assembly.GetName().Version!;
+        Check(version.Text == $"v{assembly.Major}.{assembly.Minor}.{assembly.Build}" &&
+              version.ActualWidth > 0 && version.ActualHeight > 0 &&
+              version.TranslatePoint(new Point(version.ActualWidth, 0), window.NetworkState).X < -10,
+              $"Version missing or overlapping network status at {width}x{height}");
         var bmp = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
         var background = new DrawingVisual();
         using (var canvas = background.RenderOpen())

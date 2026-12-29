@@ -5,50 +5,75 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
 import android.media.MediaMetadataRetriever
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.text.TextUtils
 import android.util.LruCache
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.*
+import java.lang.ref.WeakReference
 import java.util.concurrent.Executors
-import java.util.concurrent.Future
+import java.util.concurrent.FutureTask
 import kotlin.math.min
 
 /** Cache only in memory. File size + last-write time are part of the key. */
 internal class Thumbnails {
+    private class Request(val epoch: Int, val task: FutureTask<Unit>)
     private val pool = Executors.newFixedThreadPool(2)
+    private val main = Handler(Looper.getMainLooper())
     private val cache = object : LruCache<RemoteFile, Bitmap>(min(Runtime.getRuntime().maxMemory()/10, 20L*1024*1024).toInt()) {
         override fun sizeOf(key: RemoteFile, value: Bitmap) = value.allocationByteCount
     }
     @Volatile private var generation = 0
-    fun bind(view: ImageView, file: RemoteFile) {
-        (view.tag as? Future<*>)?.cancel(false)
+    private var paused = false
+
+    // Invalidate queued work without waiting for a native decode or dropping the cache.
+    fun pause() {
+        if (paused) return
+        paused = true
+        generation++
+    }
+
+    fun resume(): Boolean {
+        if (!paused) return false
+        paused = false
+        return true
+    }
+
+    fun bind(view: ImageView, file: RemoteFile, changed: Boolean) {
+        val previous = view.tag as? Request
+        if (!changed && (view.drawable != null || previous?.epoch == generation)) return
+        previous?.task?.cancel(false)
         view.tag = null
-        view.setImageBitmap(null)
+        if (changed) view.setImageDrawable(null)
         if (!file.isVideo) return
         cache.get(file)?.let { view.setImageBitmap(it); return }
+        if (paused) return
         val epoch = generation
-        val job = java.util.concurrent.FutureTask<Unit> {
-            if (generation == epoch) {
-                val bitmap = cache.get(file) ?: load(file)
-                if (bitmap != null && generation == epoch) {
-                    cache.put(file,bitmap)
-                    view.post {
-                        if (generation == epoch && (view.parent as? Tile)?.file == file)
-                            view.setImageBitmap(bitmap)
-                    }
-                }
+        val target = WeakReference(view)
+        val job = FutureTask<Unit> {
+            if (generation != epoch || target.get() == null) return@FutureTask
+            val bitmap = cache.get(file) ?: load(file, epoch) ?: return@FutureTask
+            main.post {
+                if (generation != epoch) return@post
+                cache.put(file, bitmap)
+                val image = target.get() ?: return@post
+                if ((image.parent as? Tile)?.file == file) image.setImageBitmap(bitmap)
             }
         }
-        view.tag = job
+        view.tag = Request(epoch, job)
         pool.execute(job)
     }
-    private fun load(file: RemoteFile): Bitmap? {
+    private fun load(file: RemoteFile, epoch: Int): Bitmap? {
         val reader = MediaMetadataRetriever()
         return try {
+            if (generation != epoch) return null
             reader.setDataSource(Remote.thumbnailUrl(file), emptyMap())
+            if (generation != epoch) return null
             val length = reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            if (generation != epoch) return null
             val time = min(length * 100L,10_000_000L)
             if (Build.VERSION.SDK_INT >= 27)
                 reader.getScaledFrameAtTime(time, MediaMetadataRetriever.OPTION_CLOSEST_SYNC,400,225)
@@ -126,6 +151,7 @@ private class Tile(private val host: MainActivity) : FrameLayout(host) {
 
     fun bind(value: RemoteFile, thumbnails: Thumbnails, focused: Boolean) {
         background=if (focused) active else normal
+        thumbnails.bind(thumb, value, changed = value != file)
         if (value == file) return
         file = value
         title.text = value.name
@@ -137,7 +163,6 @@ private class Tile(private val host: MainActivity) : FrameLayout(host) {
         badge.setTextColor(if (value.isApk) TileKind.APK.tint else Color.WHITE)
         badge.visibility=if (badge.text.isBlank()) GONE else VISIBLE
         backdrop.bind(value)
-        thumbnails.bind(thumb,value)
     }
 }
 

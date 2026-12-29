@@ -147,7 +147,7 @@ internal class PlayerChrome(context: Context) : FrameLayout(context) {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(0xFA0B1220.toInt())
             setPadding(px(30), px(38), px(30), px(24))
-            addView(text(16, mint, true).apply { text = "REELBRIDGE  /  TV" })
+            addView(text(16, mint, true).apply { text = "REELBRIDGE  /  TV     v${BuildConfig.VERSION_NAME}" })
             addView(heading.apply { setPadding(0, px(8), 0, px(10)) })
             addView(detail.apply {
                 maxLines = 7

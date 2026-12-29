@@ -76,7 +76,13 @@
                 <Button x:Name="Diagnose" Content="连接自检" Click="Check_Click" VerticalAlignment="Center"/>
             </StackPanel>
             <StackPanel Margin="12,0,0,0">
-                <TextBlock Text="ReelBridgeTV" FontFamily="Segoe UI" FontWeight="Bold" FontSize="22"/>
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="ReelBridgeTV" FontFamily="Segoe UI" FontWeight="Bold" FontSize="22"/>
+                    <Border Background="#DFEBFF" CornerRadius="5" Padding="8,2" Margin="10,2,0,0" VerticalAlignment="Center">
+                        <TextBlock x:Name="VersionLabel" Foreground="#174FA6" FontFamily="Segoe UI"
+                                   FontSize="13" FontWeight="SemiBold"/>
+                    </Border>
+                </StackPanel>
                 <TextBlock Text="局域网媒体共享" Foreground="#64788E" FontSize="12"/>
             </StackPanel>
         </DockPanel>

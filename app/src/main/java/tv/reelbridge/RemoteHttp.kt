@@ -133,10 +133,15 @@ internal class RemoteHttp(
             out.reply(if (partial) "206 Partial Content" else "200 OK", count, extra)
             if (request[0] == "HEAD" || count == 0L) return
             var position = range.first
-            val buffer = ByteArray(minOf(count, 256L * 1024).toInt())
+            // Send the demuxer its first bytes quickly, then amortize signed SMB round trips
+            // on continuous reads. Thumbnail requests often stop after the first few blocks.
+            val isPlayback = synchronized(this) { playback == request[1] }
+            val block = if (!isPlayback) 64 * 1024 else if (file.isAudio) 128 * 1024 else 512 * 1024
+            val buffer = ByteArray(minOf(count, block.toLong()).toInt())
             while (position <= range.last && !listener.isClosed) {
+                val limit = if (position == range.first) 64 * 1024 else buffer.size
                 val n = try {
-                    source.readAt(position, buffer, minOf(buffer.size.toLong(), range.last - position + 1).toInt())
+                    source.readAt(position, buffer, minOf(limit.toLong(), range.last - position + 1).toInt())
                         .also { if (it <= 0) throw IOException("Unexpected EOF") }
                 } catch (error: Exception) {
                     report(error)

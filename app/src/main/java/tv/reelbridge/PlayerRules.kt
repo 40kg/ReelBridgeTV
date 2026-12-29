@@ -7,6 +7,16 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.random.Random
 
+internal enum class AudioOutput(val title: String, val module: String) {
+    STEREO("兼容双声道", "opensles"), SYSTEM("系统输出", "android_audiotrack");
+
+    fun other() = if (this == STEREO) SYSTEM else STEREO
+
+    companion object {
+        fun saved(name: String?) = entries.firstOrNull { it.name == name } ?: STEREO
+    }
+}
+
 /** The input queue is the browser's mixed, ordered list. Never sort by type here. */
 internal enum class PlayMode(val label: String) {
     REPEAT_ONE("单个循环"), ONCE("单次播放"), IN_ORDER("顺序播放"), REPEAT_ALL("列表循环"), RANDOM("随机播放");
@@ -28,6 +38,10 @@ internal enum class PlayMode(val label: String) {
 }
 
 internal object PlayerRules {
+    // Do not infer silence from a quiet soundtrack or an unavailable statistics counter.
+    fun outputFailed(decoded: Int, played: Int, lost: Int) =
+        decoded >= 20 && played == 0 && lost >= 20
+
     fun clock(millis: Long): String {
         val seconds = millis.coerceAtLeast(0) / 1000
         val mmss = String.format(Locale.ROOT, "%02d:%02d", (seconds / 60) % 60, seconds % 60)

@@ -38,6 +38,14 @@ class PlayerActivity : Activity() {
     private val file get() = session.files[session.index]
     private lateinit var chrome: PlayerChrome
     private lateinit var vlc: LibVLC
+    private lateinit var audio: PlayerAudio
+    private val preferences by lazy { getSharedPreferences("playback", MODE_PRIVATE) }
+    private var output = AudioOutput.STEREO
+    private var preferredTrack: Int? = null
+    private var resumeAfterFocus = false
+    private var checkedTrack = false
+    private var checkedOutput = false
+    private var retriedOutput = false
     private var active: MediaPlayer? = null
     private val worker = Executors.newSingleThreadExecutor()
     // A blocked subtitle read must not delay stopping current audio or starting the next file.
@@ -80,9 +88,11 @@ class PlayerActivity : Activity() {
         }
         session = queue
         captions = PlayerSubtitles(subtitleCache)
-        mode = PlayMode.saved(getSharedPreferences("playback", MODE_PRIVATE).getString("mode", null))
+        mode = PlayMode.saved(preferences.getString("mode", null))
+        output = AudioOutput.saved(preferences.getString("audioOutput", null))
         volumeControlStream = AudioManager.STREAM_MUSIC
         try {
+            audio = PlayerAudio(this, ::focusChanged)
             vlc = LibVLC(this, arrayListOf("--quiet", "--no-video-title-show"))
             chrome = PlayerChrome(this)
             setContentView(chrome)
@@ -120,8 +130,9 @@ class PlayerActivity : Activity() {
     override fun onStop() {
         if (::chrome.isInitialized) {
             active?.let { player -> resumeAt = player.time.coerceAtLeast(0) }
-            if (menuHold) paused = false
+            if (menuHold || resumeAfterFocus) paused = false
             retire()
+            audio.release()
         }
         super.onStop()
     }
@@ -144,6 +155,7 @@ class PlayerActivity : Activity() {
     /** A stale network reply or old EndReached event must never act on the next file. */
     private fun retire() {
         generation++
+        resumeAfterFocus = false
         request++
         main.removeCallbacks(timeout)
         chrome.keepScreenOn = false
@@ -170,6 +182,8 @@ class PlayerActivity : Activity() {
         if (index != session.index) {
             rate = 1f
             software = false
+            preferredTrack = null
+            retriedOutput = false
             captions = PlayerSubtitles(subtitleCache)
         }
         session.index = index
@@ -178,6 +192,8 @@ class PlayerActivity : Activity() {
         lastTime = start
         duration = 0
         hasStream = false
+        checkedTrack = false
+        checkedOutput = false
         playingSince = SystemClock.uptimeMillis()
         pendingSeek = -1L
         resumeAt = start
@@ -197,16 +213,23 @@ class PlayerActivity : Activity() {
                 if (id != generation || isFinishing) return@post
                 val location = url.getOrElse { fail(Remote.explain(it)); return@post }
                 try {
+                    if (!audio.acquire()) {
+                        fail("电视暂时不允许播放声音。请关闭其他正在播放的应用，再重试。")
+                        return@post
+                    }
                     val player = MediaPlayer(vlc)
                     active = player
-                    player.attachViews(chrome.surface, null, true, false)
+                    output = audio.configure(player, output)
+                    if (!item.isAudio) player.attachViews(chrome.surface, null, true, false)
                     player.setEventListener { event ->
                         if (active === player && id == generation && !isFinishing) onEvent(player, event)
                     }
                     val media = Media(vlc, Uri.parse(location))
                     try {
-                        media.setHWDecoderEnabled(!software, false)
-                        media.addOption(":network-caching=1200")
+                        // Set this before the decoder helper can insert VLC's 1500 ms default.
+                        media.addOption(":network-caching=500")
+                        if (item.isAudio) media.addOption(":no-video")
+                        media.setHWDecoderEnabled(!software && !item.isAudio, false)
                         media.addOption(":no-sub-autodetect-file")
                         player.setMedia(media)
                     } finally {
@@ -231,15 +254,15 @@ class PlayerActivity : Activity() {
             MediaPlayer.Event.Playing -> {
                 armTimeout()
                 chrome.notify("")
+                val pauseOnStart = !ready && paused
                 if (!ready) {
                     ready = true
                     player.setRate(rate)
                     restorePosition(player)
                     if (!captions.restore(player)) toast("字幕恢复失败，请从播放菜单重新选择字幕。")
-                    if (paused) player.pause()
-                } else {
-                    paused = false
+                    if (!quietRestart && audio.muted()) toast("电视媒体音量为零或已静音，请用遥控器调节音量。")
                 }
+                if (pauseOnStart || resumeAfterFocus) player.pause() else paused = false
                 if (!quietRestart) updateBars()
                 quietRestart = false
             }
@@ -261,6 +284,7 @@ class PlayerActivity : Activity() {
                 if (event.timeChanged != lastTime && !paused) armTimeout()
                 lastTime = event.timeChanged
                 chrome.time(lastTime, duration)
+                if (ready && !paused && !chrome.menuShown) checkAudio(player)
                 holdNearEnd(player)
             }
             MediaPlayer.Event.LengthChanged -> {
@@ -270,6 +294,9 @@ class PlayerActivity : Activity() {
             MediaPlayer.Event.ESAdded, MediaPlayer.Event.ESSelected -> {
                 if (event.esChangedType == IMedia.Track.Type.Audio || event.esChangedType == IMedia.Track.Type.Video) {
                     hasStream = true
+                }
+                if (event.esChangedType == IMedia.Track.Type.Audio && event.type == MediaPlayer.Event.ESAdded) {
+                    checkedTrack = false
                 }
                 if (ready) captions.tracksChanged(player, event)
             }
@@ -291,6 +318,49 @@ class PlayerActivity : Activity() {
                     }
                     else -> advance()
                 }
+            }
+        }
+    }
+
+    private fun checkAudio(player: MediaPlayer) {
+        if (!checkedTrack) {
+            val tracks = player.audioTracks.orEmpty().filter { it.id >= 0 }
+            val wanted = preferredTrack?.let { id -> tracks.find { it.id == id } }
+                ?: tracks.firstOrNull()?.takeIf { player.audioTrack < 0 }
+            if (wanted != null && player.audioTrack != wanted.id) player.setAudioTrack(wanted.id)
+            checkedTrack = true
+        }
+        if (checkedOutput || retriedOutput || SystemClock.uptimeMillis() - playingSince < 3000L) return
+        checkedOutput = true
+        val media = player.media ?: return
+        val stats = try { media.stats } finally { media.release() } ?: return
+        if (PlayerRules.outputFailed(stats.decodedAudio, stats.playedAbuffers, stats.lostAbuffers)) {
+            retriedOutput = true
+            output = output.other()
+            toast("未能正常输出声音，正在切换到${output.title}。")
+            open(session.index, lastTime.coerceAtLeast(0))
+        }
+    }
+
+    private fun focusChanged(change: Int) {
+        val player = active ?: return
+        when (change) {
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                if (resumeAfterFocus) {
+                    resumeAfterFocus = false
+                    if (!menuHold && !endWhileChoosing) {
+                        paused = false
+                        player.play()
+                    }
+                }
+            }
+            AudioManager.AUDIOFOCUS_LOSS, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                val permanent = change == AudioManager.AUDIOFOCUS_LOSS
+                resumeAfterFocus = !permanent && (resumeAfterFocus || !paused || menuHold)
+                menuHold = false
+                paused = true
+                if (ready) player.pause()
             }
         }
     }
@@ -325,12 +395,17 @@ class PlayerActivity : Activity() {
 
     private fun fail(reason: String) {
         retire()
+        audio.release()
         terminal = true
-        chrome.menu("播放失败", reason, listOf("重新连接并播放", if (software) "尝试硬件解码" else "尝试软件解码", "返回目录")) {
+        val options = mutableListOf("重新连接并播放", "改用${output.other().title}重试")
+        if (!file.isAudio) options.add(if (software) "尝试硬件解码" else "尝试软件解码")
+        options.add("返回目录")
+        chrome.menu("播放失败", reason, options) {
             when (it) {
                 0 -> open(session.index)
-                1 -> { software = !software; open(session.index) }
-                else -> finish()
+                1 -> { output = output.other(); retriedOutput = true; open(session.index) }
+                options.lastIndex -> finish()
+                else -> { software = !software; open(session.index) }
             }
         }
         backAction = ::finish
@@ -338,6 +413,7 @@ class PlayerActivity : Activity() {
 
     private fun completed() {
         retire()
+        audio.release()
         terminal = true
         chrome.time(0, 0)
         chrome.menu("播放结束", file.name, listOf("重新播放", "返回目录")) {
@@ -365,7 +441,10 @@ class PlayerActivity : Activity() {
     private fun toggle(play: Boolean? = null) {
         val player = active ?: return
         if (!ready) return
-        if (play ?: paused) player.play() else if (!paused) player.pause()
+        resumeAfterFocus = false
+        if (play ?: paused) {
+            if (audio.acquire()) player.play() else toast("电视暂时不允许播放声音，请关闭其他播放应用后重试。")
+        } else if (!paused) player.pause()
     }
 
     private fun step(direction: Int) {
@@ -426,27 +505,30 @@ class PlayerActivity : Activity() {
         val rows = mutableListOf(
             "播放模式     ${mode.label}",
             "播放速度     ${rate}×",
+            "声音输出     ${output.title}",
             "字幕     ${captions.current(player)}",
             "字幕时间     ${PlayerRules.delayLabel(captions.tenths)}",
             "加载外挂字幕"
         )
         if (session.files.size > 1) rows.addAll(listOf("上一项", "下一项"))
-        rows.add(if (software) "用硬件解码重试" else "用软件解码重试")
+        val decoderIndex = rows.size
+        if (!file.isAudio) rows.add(if (software) "用硬件解码重试" else "用软件解码重试")
         backAction = ::dismissMenu
         chrome.menu("播放菜单", file.name, rows, focus) { index ->
             when (index) {
                 0 -> modeMenu()
                 1 -> speedMenu()
-                2 -> trackMenu(player)
-                3 -> delayMenu(player)
-                4 -> browse(parent(file))
-                rows.lastIndex -> {
+                2 -> audioMenu(player)
+                3 -> trackMenu(player)
+                4 -> delayMenu(player)
+                5 -> browse(parent(file))
+                decoderIndex -> {
                     val pos = player.time.coerceAtLeast(0)
                     software = !software
                     open(session.index, pos, paused && !menuHold)
                 }
-                5 -> step(-1)
-                6 -> step(1)
+                6 -> step(-1)
+                7 -> step(1)
             }
         }
         holdNearEnd(player)
@@ -458,7 +540,7 @@ class PlayerActivity : Activity() {
             if (it == mode) "✓   ${it.label}" else it.label
         }, mode.ordinal) {
             mode = PlayMode.entries[it]
-            getSharedPreferences("playback", MODE_PRIVATE).edit().putString("mode", mode.name).apply()
+            preferences.edit().putString("mode", mode.name).apply()
             dismissMenu()
         }
     }
@@ -475,13 +557,46 @@ class PlayerActivity : Activity() {
         }
     }
 
+    private fun audioMenu(player: MediaPlayer) {
+        backAction = { playbackMenu(2) }
+        val tracks = player.audioTracks.orEmpty().filter { it.id >= 0 }
+        val rows = AudioOutput.entries.map { if (it == output) "✓   ${it.title}" else it.title }
+        val options = if (tracks.size > 1) tracks.map {
+            val label = it.name ?: "音轨 ${it.id}"
+            if (it.id == player.audioTrack) "✓   $label" else label
+        } else emptyList()
+        val hint = when {
+            audio.muted() -> "电视已静音或媒体音量为零，请用遥控器调节。"
+            tracks.isEmpty() -> "暂未检测到音轨，请检查文件是否包含声音。"
+            else -> "听不到声音时，切换另一种输出试试。下次播放会沿用你的选择。"
+        }
+        chrome.menu("声音输出", hint, rows + options, output.ordinal) { index ->
+            val selected = AudioOutput.entries.getOrNull(index)
+            if (selected == null) {
+                val track = tracks[index - rows.size]
+                if (player.audioTrack == track.id || player.setAudioTrack(track.id)) {
+                    preferredTrack = track.id
+                    dismissMenu()
+                } else toast("音轨切换失败，请选择其他音轨。")
+            } else {
+                preferences.edit().putString("audioOutput", selected.name).apply()
+                if (selected == output) dismissMenu()
+                else {
+                    output = selected
+                    retriedOutput = true
+                    open(session.index, player.time.coerceAtLeast(0), paused && !menuHold)
+                }
+            }
+        }
+    }
+
     private fun trackMenu(player: MediaPlayer) {
         val tracks = player.spuTracks.orEmpty().filter { it.id >= 0 }
         val ids = listOf(-1) + tracks.map { it.id }
         val labels = listOf("关闭字幕") + tracks.map(captions::label)
         val selected = ids.indexOf(player.spuTrack).coerceAtLeast(0)
         val rows = labels.mapIndexed { index, label -> if (index == selected) "✓   $label" else label }
-        backAction = { playbackMenu(2) }
+        backAction = { playbackMenu(3) }
         chrome.menu("字幕轨道", if (tracks.isEmpty()) "尚未发现字幕轨道" else file.name,
             rows + "加载外挂字幕", selected) {
             if (it == ids.size) {
@@ -496,7 +611,7 @@ class PlayerActivity : Activity() {
 
     private fun delayMenu(player: MediaPlayer, focus: Int = 0) {
         val steps = listOf(-1, 1, -10, 10, 0)
-        backAction = { playbackMenu(3) }
+        backAction = { playbackMenu(4) }
         chrome.menu("字幕时间", "当前   ${PlayerRules.delayLabel(captions.tenths)}",
             listOf("提前 0.1 秒", "延后 0.1 秒", "提前 1 秒", "延后 1 秒", "恢复同步"), focus) {
             val adjustment = steps[it]
@@ -517,7 +632,7 @@ class PlayerActivity : Activity() {
         val goBack = {
             if (dir == null) {
                 request++
-                playbackMenu(4)
+                playbackMenu(5)
             } else browse(parent(dir))
         }
         backAction = goBack

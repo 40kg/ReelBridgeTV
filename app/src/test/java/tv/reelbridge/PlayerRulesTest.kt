@@ -5,6 +5,24 @@ import org.junit.Test
 import kotlin.random.Random
 
 class PlayerRulesTest {
+    @Test fun stereoIsDefaultAndSystemOutputCanBeRemembered() {
+        assertEquals(AudioOutput.STEREO, AudioOutput.saved(null))
+        assertEquals(AudioOutput.STEREO, AudioOutput.saved("old"))
+        for (output in AudioOutput.entries) {
+            assertEquals(output, AudioOutput.saved(output.name))
+            assertNotEquals(output, output.other())
+            assertEquals(output, output.other().other())
+        }
+    }
+
+    @Test fun onlySwitchAudioForSustainedOutputFailure() {
+        assertFalse(PlayerRules.outputFailed(0, 0, 0))
+        assertFalse(PlayerRules.outputFailed(200, 0, 0))
+        assertFalse(PlayerRules.outputFailed(8, 0, 8))
+        assertFalse(PlayerRules.outputFailed(200, 140, 60))
+        assertTrue(PlayerRules.outputFailed(100, 0, 100))
+    }
+
     @Test fun defaultAndRestoredModes() {
         assertEquals(PlayMode.REPEAT_ONE, PlayMode.saved(null))
         assertEquals(PlayMode.REPEAT_ONE, PlayMode.saved("unknown"))

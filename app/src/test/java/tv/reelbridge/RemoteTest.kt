@@ -123,6 +123,37 @@ class RemoteTest {
         }
     }
 
+    @Test fun playbackStartsSmallThenUsesLargerReadsThanThumbnails() {
+        val requests = java.util.concurrent.CopyOnWriteArrayList<Int>()
+        val source = object : RemoteSource {
+            override val size = 5_001_000_000L
+            override fun readAt(offset: Long, buffer: ByteArray, length: Int): Int {
+                require(length <= buffer.size && offset + length <= size)
+                requests.add(length)
+                // Simulate a server with a smaller negotiated limit.
+                val count = minOf(length, 256 * 1024)
+                repeat(count) { i -> buffer[i] = (offset + i).toByte() }
+                return count
+            }
+            override fun close() = Unit
+        }
+        RemoteHttp({ source }, { throw it }).use { http ->
+            val start = 5_000_000_001L
+            val range = "bytes=$start-"
+            val expected = ByteArray((source.size - start).toInt()) { (start + it).toByte() }
+            request(http.url(movie), range = range, expected = 206) {
+                assertArrayEquals(expected, it.inputStream.readBytes())
+            }
+            assertEquals(64 * 1024, requests.first())
+            assertEquals(512 * 1024, requests[1])
+            requests.clear()
+            request(http.url(movie, thumbnail = true), range = range, expected = 206) {
+                assertArrayEquals(expected, it.inputStream.readBytes())
+            }
+            assertTrue(requests.all { it <= 64 * 1024 })
+        }
+    }
+
     @Test fun explanationsSeparateLoginPermissionsAndOfflineStates() {
         fun explain(code: Long) = Remote.explain(IOException(
             SMBApiException(code, SMB2MessageCommandCode.SMB2_CREATE, "sensitive", IOException())
