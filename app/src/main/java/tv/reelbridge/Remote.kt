@@ -6,6 +6,7 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.io.Closeable
 import java.io.EOFException
+import java.io.File
 import java.io.IOException
 import java.net.ConnectException
 import java.net.NoRouteToHostException
@@ -101,6 +102,16 @@ object Remote {
     fun read(file: RemoteFile, maxBytes: Int): ByteArray {
         validate(file, directory = false)
         return account().storage.open(file).use { it.readLimited(maxBytes) }
+    }
+
+    /** Blocking. The caller supplies a new, private cache path and owns it only after success. */
+    fun downloadApk(
+        file: RemoteFile,
+        target: File,
+        cancelled: () -> Boolean,
+        progress: (Long, Long) -> Unit,
+    ) {
+        ApkTransfer.copy(file, target, cancelled, progress) { account().storage.open(file) }
     }
 
     fun close() {

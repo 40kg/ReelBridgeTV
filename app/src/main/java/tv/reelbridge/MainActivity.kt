@@ -32,6 +32,7 @@ class MainActivity : Activity() {
     private val io = Executors.newSingleThreadExecutor()
     private val login by lazy { SavedConnection(this) }
     private val thumbnails by lazy { Thumbnails() }
+    private val apkInstaller = ApkInstaller(this, io)
     private var request = 0
     private var address = ""
     private var inLibrary = false
@@ -66,7 +67,7 @@ class MainActivity : Activity() {
             includeFontPadding = false
         }
 
-    private fun action(title: String, primary: Boolean = false, click: () -> Unit) =
+    internal fun action(title: String, primary: Boolean = false, click: () -> Unit) =
         label(title, if (primary) 22 else 19, if (primary) base else Color.WHITE, primary).apply {
             isFocusable = true
             isClickable = true
@@ -90,9 +91,20 @@ class MainActivity : Activity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        apkInstaller.restoreReview()
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN or WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
         address = login.host
         if (address.isBlank()) connectionForm() else connect(address, null)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        apkInstaller.resume()
+    }
+
+    override fun onPause() {
+        apkInstaller.pause()
+        super.onPause()
     }
 
     @Suppress("DEPRECATION")
@@ -300,13 +312,13 @@ class MainActivity : Activity() {
         val refresh = action("刷新") { load(stack.toList(),grid?.selectedItem as? RemoteFile) }
         panel.addView(refresh,frame(99,46,914,33))
         if (stack.isNotEmpty()) {
-            panel.addView(action(if (revealAll) "只看影音" else "全部文件") {
+            panel.addView(action(if (revealAll) "影音和 APK" else "全部文件") {
                 revealAll=!revealAll
                 library(grid?.selectedItem as? RemoteFile)
             },frame(135,46,766,33))
         }
         val title = stack.lastOrNull()?.name ?: "共享目录"
-        val files = if (revealAll) entries else entries.filter { it.directory || it.isMedia }
+        val files = if (revealAll) entries else entries.filter { it.visibleByDefault }
         val trail = if (stack.isEmpty()) "我的电脑  /  ${files.size} 个目录" else
             "共享目录  /  " + stack.joinToString("  /  ") { it.name }
         panel.addView(label(trail,18,mutedText).apply {setSingleLine(); ellipsize=TextUtils.TruncateAt.START},frame(1180,30,48,105))
@@ -327,12 +339,13 @@ class MainActivity : Activity() {
                 val item = files[pos]
                 when {
                     item.directory -> load(stack + item)
+                    item.isApk -> apkInstaller.open(item)
                     item.isMedia -> {
                         val playlist=files.filter { it.isMedia }
                         PlayerActivity.launch(this@MainActivity,playlist,playlist.indexOf(item))
                     }
                     item.isSubtitle -> message("字幕文件","播放视频时，按上下键打开菜单，选择加载外置字幕。")
-                    else -> message("暂不支持此文件","请选择视频或音频文件。")
+                    else -> message("暂不支持此文件","请选择视频、音频或独立的 APK 安装包。")
                 }
             }
         }
@@ -342,7 +355,7 @@ class MainActivity : Activity() {
         if (files.isEmpty()) {
             val hint = when {
                 stack.isEmpty() -> "电脑还没有共享目录，请用 Windows 设置工具添加后刷新。"
-                entries.isNotEmpty() -> "此处没有识别到影音文件，可选择「全部文件」查看。"
+                entries.isNotEmpty() -> "此处没有影音或 APK 安装包，可选择「全部文件」查看。"
                 else -> "这里还没有文件。请在电脑上添加后刷新。"
             }
             panel.addView(label(hint,23,mutedText).apply { gravity=Gravity.CENTER },frame(1180,180,50,300))
@@ -374,6 +387,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         request++
+        apkInstaller.destroy()
         thumbnails.shutdown()
         io.execute { Remote.close() }
         io.shutdown()

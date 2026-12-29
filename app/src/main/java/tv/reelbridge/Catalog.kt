@@ -10,6 +10,9 @@ val RemoteFile.isVideo: Boolean get() = !directory && extension in videoExt
 val RemoteFile.isAudio: Boolean get() = !directory && extension in audioExt
 val RemoteFile.isMedia: Boolean get() = isVideo || isAudio
 val RemoteFile.isSubtitle: Boolean get() = !directory && extension in subtitleExt
+// Only classify the filename here. Validate the package itself after an explicit user action.
+val RemoteFile.isApk: Boolean get() = !directory && name.length > 4 && extension == "apk"
+val RemoteFile.visibleByDefault: Boolean get() = directory || isMedia || isApk
 
 // Compare numeric runs without converting potentially huge numbers to an integer.
 internal fun naturalCompare(a: String, b: String): Int {

@@ -129,22 +129,39 @@ private class Tile(private val host: MainActivity) : FrameLayout(host) {
         if (value == file) return
         file = value
         title.text = value.name
-        badge.text = if (value.directory) "" else value.extension.take(7).uppercase()
+        badge.text = when {
+            value.directory -> ""
+            value.isApk -> "APK  安装包"
+            else -> value.extension.take(7).uppercase()
+        }
+        badge.setTextColor(if (value.isApk) TileKind.APK.tint else Color.WHITE)
         badge.visibility=if (badge.text.isBlank()) GONE else VISIBLE
         backdrop.bind(value)
         thumbnails.bind(thumb,value)
     }
 }
 
+private enum class TileKind(val tint: Int, val shade: Int) {
+    FOLDER(accent, 0xff1f4d52.toInt()),
+    AUDIO(0xffc4adff.toInt(), 0xff433561.toInt()),
+    VIDEO(0xff98c6ff.toInt(), 0xff2e4666.toInt()),
+    APK(0xffffc675.toInt(), 0xff69402b.toInt()),
+    OTHER(mutedText, 0xff293848.toInt())
+}
+
 private class FileIllustration(private val host: MainActivity) : View(host) {
     private val brush=Paint(Paint.ANTI_ALIAS_FLAG)
-    private var kind=0
-    private var color=accent
+    private var kind = TileKind.FOLDER
     fun bind(file: RemoteFile) {
-        kind=when { file.directory->0;file.isAudio->1;file.isVideo->2;else->3 }
-        color=when(kind) {0->accent;1->0xffc4adff.toInt();2->0xff98c6ff.toInt();else->mutedText}
+        kind = when {
+            file.directory -> TileKind.FOLDER
+            file.isAudio -> TileKind.AUDIO
+            file.isVideo -> TileKind.VIDEO
+            file.isApk -> TileKind.APK
+            else -> TileKind.OTHER
+        }
         background = GradientDrawable(GradientDrawable.Orientation.TL_BR,intArrayOf(
-            when (kind) {0->0xff1f4d52.toInt();1->0xff433561.toInt();2->0xff2e4666.toInt();else->0xff293848.toInt()},
+            kind.shade,
             0xff122131.toInt()
         )).apply {cornerRadius = host.px(10).toFloat()}
         invalidate()
@@ -153,19 +170,19 @@ private class FileIllustration(private val host: MainActivity) : View(host) {
         super.onDraw(c)
         c.translate(width/2f,height/2f)
         c.scale(height/150f,height/150f)
-        brush.color=color
+        brush.color=kind.tint
         brush.alpha=15
         c.drawCircle(0f,0f,65f,brush)
         c.drawCircle(0f,0f,48f,brush)
         brush.alpha=255
         when(kind) {
-            0 -> {
+            TileKind.FOLDER -> {
                 c.drawRoundRect(-38f,-28f,-4f,-4f,7f,7f,brush)
                 c.drawRoundRect(-38f,-20f,38f,28f,7f,7f,brush)
                 brush.color=0xffb4f5df.toInt()
                 c.drawRoundRect(-38f,-11f,38f,28f,7f,7f,brush)
             }
-            1 -> {
+            TileKind.AUDIO -> {
                 c.drawCircle(-20f,20f,11f,brush)
                 c.drawCircle(17f,13f,11f,brush)
                 c.drawPath(Path().apply {
@@ -173,10 +190,22 @@ private class FileIllustration(private val host: MainActivity) : View(host) {
                     lineTo(21f,14f);lineTo(21f,-17f);lineTo(-9f,-11f);lineTo(-9f,20f);close()
                 },brush)
             }
-            2 -> c.drawPath(Path().apply {
+            TileKind.VIDEO -> c.drawPath(Path().apply {
                 moveTo(-15f,-26f);lineTo(26f,0f);lineTo(-15f,26f);close()
             },brush)
-            else -> {
+            TileKind.APK -> {
+                c.drawRoundRect(-31f, -31f, 31f, 31f, 15f, 15f, brush)
+                brush.color = 0xff492b17.toInt()
+                c.drawRoundRect(-4f, -20f, 4f, 3f, 3f, 3f, brush)
+                c.drawPath(Path().apply {
+                    moveTo(-15f, -2f)
+                    lineTo(15f, -2f)
+                    lineTo(0f, 12f)
+                    close()
+                }, brush)
+                c.drawRoundRect(-17f, 15f, 17f, 20f, 3f, 3f, brush)
+            }
+            TileKind.OTHER -> {
                 c.drawRoundRect(-21f,-26f,21f,26f,5f,5f,brush)
                 brush.color=base
                 for (i in -1..1) c.drawRect(-12f,i*9f,12f,i*9f+3,brush)
